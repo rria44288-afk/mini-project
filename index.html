@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ScheduleAI</title>
+  <style>
+    body {font-family:Arial, sans-serif;background:#f0f2f5;padding:20px;}
+    .container{max-width:1000px;margin:auto;background:white;padding:25px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.12);}
+    h1{text-align:center;color:#d32f2f;}
+    input,button,select,textarea{padding:10px;margin-top:5px;border-radius:6px;border:1px solid #ccc;font-size:15px;box-sizing:border-box;}
+    textarea{width:100%;min-height:80px;}
+    .constraint-input-row{display:flex;gap:10px;margin-bottom:10px;align-items:center;flex-wrap:wrap;}
+    table{width:100%;border-collapse:collapse;margin-top:20px;}
+    th,td{border:1px solid #ccc;padding:8px;text-align:center;white-space:pre-wrap;}
+    th{background:#d32f2f;color:white;position:relative;}
+    .action-btn{background:#28a745;padding:5px 10px;border:none;border-radius:4px;color:white;cursor:pointer;font-size:13px;margin:0 2px;}
+    .action-btn.delete{background:#c62828;}
+    .free-rooms-output{margin-top:30px;padding:15px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;}
+    .free-rooms-output h4{margin-top:0;color:#2e7d32;}
+    details summary{cursor:pointer;font-weight:bold;background:#d32f2f;color:white;padding:8px;border-radius:6px;margin-top:10px;}
+    details summary::-webkit-details-marker{display:none;}
+    .output{margin-top:20px;background:#fff3e0;padding:10px;border-radius:8px;border:1px solid #ffcc80;}
+    .saved-section {margin-top:30px;padding:15px;background:#f5f5f5;border:1px solid #e0e0e0;border-radius:8px;}
+    .saved-item {margin-top:10px;padding:10px;background:#fff;border:1px solid #ddd;border-radius:6px;}
+    .timetable-editable td {cursor: pointer; min-height: 40px;}
+    .timetable-editable td:hover {background:#ffe0b2;}
+    .enforced-slot {background:#c8e6c9 !important; font-weight:bold; border:2px solid #4caf50 !important;}
+    .lunch-slot {background:#fff8e1 !important; font-weight:bold; color:#d32f2f; cursor:not-allowed;}
+    .slot-label {position: absolute; top: 2px; right: 2px; font-size: 10px; color: #fff; background: rgba(0,0,0,0.5); padding: 2px 4px; border-radius: 3px;}
+    .room-chip {background:#e8f5e9;padding:2px 6px;border-radius:4px;margin:1px;display:inline-block;font-size:13px;}
+    .error {color:#c62828; font-weight:bold;}
+
+    .voice-wrapper {position: relative; display: inline-block; width: 100%; max-width: 100%;}
+    .voice-btn {
+      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+      background: #d32f2f; color: white; border: none; border-radius: 50%;
+      width: 34px; height: 34px; cursor: pointer; font-size: 18px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .voice-btn.listening {background:#c62828; animation: pulse 1.5s infinite;}
+    @keyframes pulse {0% {box-shadow:0 0 0 0 rgba(198,40,40,0.7);} 70% {box-shadow:0 0 0 10px rgba(198,40,40,0);} 100% {box-shadow:0 0 0 0 rgba(198,40,40,0);}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>ScheduleAI</h1>
+    <p><strong>Mon–Fri | 9-10 to 3-4 | 1-2 = LUNCH</strong></p>
+
+    <label><strong>Rooms (comma separated):</strong></label>
+    <div class="voice-wrapper">
+      <input id="roomInput" placeholder="101, 102, 103" style="width:100%; padding-right:50px;" />
+      <button class="voice-btn" onclick="startVoiceInput('roomInput')" title="Speak rooms">Mic</button>
+    </div>
+
+    <h3>Add Constraint(s)</h3>
+    <div class="constraint-input-row">
+      <div class="voice-wrapper"><input id="subjectName" placeholder="Subject" /><button class="voice-btn" onclick="startVoiceInput('subjectName')">Mic</button></div>
+      <div class="voice-wrapper"><input id="teacherName" placeholder="Teacher" /><button class="voice-btn" onclick="startVoiceInput('teacherName')">Mic</button></div>
+      <div class="voice-wrapper"><input id="locationName" placeholder="Room" /><button class="voice-btn" onclick="startVoiceInput('locationName')">Mic</button></div>
+      <div class="voice-wrapper"><input id="prefSlots" placeholder="e.g. Monday(9-10), Friday(2-3)" style="min-width:280px; padding-right:50px;" /><button class="voice-btn" onclick="startVoiceInput('prefSlots')">Mic</button></div>
+      <input id="maxPerDay" type="number" placeholder="Max/Day" value="1" min="1" style="width:100px;" />
+      <button onclick="addConstraint()">Add</button>
+    </div>
+
+    <h3>Constraints</h3>
+    <table id="constraintTable">
+      <thead><tr><th>Subject</th><th>Teacher</th><th>Room</th><th>Slot(s)</th><th>Max/Day</th><th></th></tr></thead>
+      <tbody id="constraintBody"></tbody>
+    </table>
+
+    <button style="margin-top:15px;width:100%;background:#d32f2f;color:white;padding:12px;font-size:16px;" onclick="generateTimetable()">
+      GENERATE TIMETABLE
+    </button>
+
+    <div id="output" class="output"></div>
+    <div id="freeRoomsOutput" class="free-rooms-output"></div>
+
+    <div id="savedTimetables" class="saved-section">
+      <h3>Saved Timetables</h3>
+      <div id="savedList"></div>
+    </div>
+  </div>
+
+  <script>
+    let constraintObjects = [];
+    const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+    const SLOTS = ["9-10", "10-11", "11-12", "12-1", "1-2", "2-3", "3-4"];
+    const LUNCH_SLOT = "1-2";
+    let currentCsvLines = null;
+    let currentHeaders = [];
+    let currentTableEl = null;
+
+    function getRoomList() {
+      return document.getElementById("roomInput").value.trim().split(",").map(r => r.trim()).filter(Boolean);
+    }
+
+    function parsePrefSlot(str) {
+      const s = str.replace(/\s+/g, "").toLowerCase();
+      const m = s.match(/^(mon|tue|wed|thu|fri|monday|tuesday|wednesday|thursday|friday)\(?([0-9]+-[0-9.]+)\)?$/i);
+      if (!m) return null;
+      const dayRaw = m[1].toLowerCase();
+      const slotRaw = m[2];
+      const dayMap = {mon:"Monday",monday:"Monday",tue:"Tuesday",tuesday:"Tuesday",wed:"Wednesday",wednesday:"Wednesday",thu:"Thursday",thursday:"Thursday",fri:"Friday",friday:"Friday"};
+      const day = dayMap[dayRaw.slice(0,3)] || dayMap[dayRaw];
+      if (!day || !SLOTS.includes(slotRaw)) return null;
+      if (slotRaw === LUNCH_SLOT) return null;
+      return {day, slot: slotRaw};
+    }
+
+    function getEnforcedMap() {
+      const map = {};
+      constraintObjects.forEach(c => {
+        c.prefSlots.forEach(p => {
+          const parsed = parsePrefSlot(p);
+          if (parsed) map[`${parsed.day}|${parsed.slot}`] = c;
+        });
+      });
+      return map;
+    }
+
+    function addConstraint() {
+      const subject = document.getElementById("subjectName").value.trim();
+      const teacher = document.getElementById("teacherName").value.trim();
+      const location = document.getElementById("locationName").value.trim();
+      const prefSlotsRaw = document.getElementById("prefSlots").value.trim();
+      const maxPerDay = parseInt(document.getElementById("maxPerDay").value) || 1;
+
+      if (!subject || !teacher || !location || !prefSlotsRaw) return alert("Fill all fields.");
+      const rooms = getRoomList();
+      if (rooms.length && !rooms.includes(location)) return alert(`Room '${location}' not in list.`);
+
+      const prefSlotsRawArray = prefSlotsRaw.split(",").map(s => s.trim()).filter(Boolean);
+      const prefSlots = [];
+      for (const p of prefSlotsRawArray) {
+        const parsed = parsePrefSlot(p);
+        if (!parsed) return alert(`Invalid slot: ${p}. Use format: Monday(9-10)`);
+        prefSlots.push(p);
+      }
+
+      const enforced = getEnforcedMap();
+      for (const p of prefSlots) {
+        const parsed = parsePrefSlot(p);
+        const key = `${parsed.day}|${parsed.slot}`;
+        if (enforced[key]) return alert(`Slot ${p} already taken!`);
+      }
+
+      constraintObjects.push({ subject, teacher, location, prefSlots, maxPerDay });
+      updateConstraintTable();
+      clearAddForm();
+      updateFreeRoomsFromConstraints();
+    }
+
+    function clearAddForm() {
+      ["subjectName","teacherName","locationName","prefSlots"].forEach(id => document.getElementById(id).value = "");
+      document.getElementById("maxPerDay").value = "1";
+    }
+
+    function updateConstraintTable() {
+      const tbody = document.getElementById("constraintBody");
+      tbody.innerHTML = "";
+      constraintObjects.forEach((c, i) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${c.subject}</td><td>${c.teacher}</td><td>${c.location}</td><td>${c.prefSlots.join(", ")}</td><td>${c.maxPerDay}</td>
+          <td><button class="action-btn delete" onclick="deleteConstraint(${i})">X</button></td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function deleteConstraint(i) {
+      if (confirm("Delete this constraint?")) {
+        constraintObjects.splice(i, 1);
+        updateConstraintTable();
+        updateFreeRoomsFromConstraints();
+      }
+    }
+
+    function generateTimetable() {
+      if (!constraintObjects.length) return alert("Add at least one constraint.");
+      const roomList = getRoomList();
+      if (!roomList.length) return alert("Enter rooms.");
+
+      document.getElementById("output").innerHTML = "<p>Generating timetable...</p>";
+
+      setTimeout(() => {
+        try {
+          const result = generateTimetableInBrowser();
+          const { tableHtml, csvLines } = csvToTable(result.csv);
+          const div = document.getElementById("output");
+          div.innerHTML = `<h3>Generated Timetable</h3>${tableHtml}`;
+
+          const table = div.querySelector('table');
+          makeTableEditable(table, csvLines);
+
+          // AUTO-SAVE the generated timetable
+          const name = `Timetable ${new Date().toLocaleString()}`;
+          saveTimetable(csvLines.join("\n"), name);
+          alert(`Timetable "${name}" saved automatically!`);
+
+          updateFreeRoomsFromCsv(result.csv);
+        } catch (e) {
+          document.getElementById("output").innerHTML = `<p class="error">Error: ${e.message}</p>`;
+        }
+      }, 100);
+    }
+
+    function generateTimetableInBrowser() {
+      const slots = {};
+      DAYS.forEach(d => SLOTS.forEach(s => slots[`${d}|${s}`] = { subject: null, teacher: null, room: null }));
+
+      constraintObjects.forEach(c => {
+        c.prefSlots.forEach(p => {
+          const parsed = parsePrefSlot(p);
+          if (parsed) {
+            const key = `${parsed.day}|${parsed.slot}`;
+            slots[key] = { subject: c.subject, teacher: c.teacher, room: c.location };
+          }
+        });
+      });
+
+      const lines = ["Day," + SLOTS.join(",")];
+      DAYS.forEach(d => {
+        const row = [d];
+        SLOTS.forEach(s => {
+          if (s === LUNCH_SLOT) row.push("LUNCH");
+          else {
+            const cell = slots[`${d}|${s}`];
+            row.push(cell.subject ? `${cell.subject} (${cell.teacher} @ ${cell.room})` : "");
+          }
+        });
+        lines.push(row.join(","));
+      });
+
+      return { csv: lines.join("\n") };
+    }
+
+    function csvToTable(csv) {
+      const lines = csv.trim().split("\n");
+      const headers = lines[0].split(",");
+      let html = "<table><thead><tr>" + headers.map(h => `<th>${h.trim()}</th>`).join("") + "</tr></thead><tbody>";
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(",");
+        const filled = cols.map((c, j) => {
+          if (j === 0) return c.trim();
+          const cell = c.trim();
+          if (cell === "LUNCH") return "LUNCH";
+          if (!cell) return "Free";
+          const m = cell.match(/^(.+?)\s*\(\s*(.+?)\s*@\s*(.+?)\s*\)$/);
+          return m ? `${m[1].trim()}(${m[2].trim()})` : "Free";
+        });
+        html += "<tr><td>" + filled.join("</td><td>") + "</td></tr>";
+      }
+      html += "</tbody></table>";
+      return { tableHtml: html, csvLines: lines };
+    }
+
+    function makeTableEditable(tableEl, csvLines) {
+      currentCsvLines = csvLines;
+      currentTableEl = tableEl;
+      currentHeaders = csvLines[0].split(",").slice(1).map(h => h.trim());
+      tableEl.classList.add('timetable-editable');
+      enforceAllSlots(tableEl);
+    }
+
+    function enforceAllSlots(tableEl) {
+      const enforced = getEnforcedMap();
+      tableEl.querySelectorAll('tbody tr').forEach((tr, i) => {
+        const day = tr.cells[0].innerText.trim();
+        if (!DAYS.includes(day)) return;
+        tr.querySelectorAll('td').forEach((td, j) => {
+          if (j === 0) return;
+          const slot = currentHeaders[j - 1];
+          if (slot === LUNCH_SLOT) {
+            td.innerHTML = "LUNCH";
+            td.classList.add('lunch-slot');
+            return;
+          }
+          const key = `${day}|${slot}`;
+          const c = enforced[key];
+          if (c) {
+            td.innerHTML = `${c.subject}(${c.teacher})`;
+            td.classList.add('enforced-slot');
+            td.title = `Locked: ${c.subject} @ ${c.location}`;
+          }
+        });
+      });
+    }
+
+    function updateFreeRoomsFromCsv(csv) {
+      const allRooms = getRoomList();
+      if (!allRooms.length) return;
+      const used = new Set();
+      csv.split("\n").slice(1).forEach(line => {
+        const cols = line.split(",");
+        const day = cols[0].trim();
+        if (!DAYS.includes(day)) return;
+        cols.slice(1).forEach((cell, i) => {
+          const slot = SLOTS[i];
+          if (slot === LUNCH_SLOT) return;
+          const m = cell.match(/@ ([^)]+)/);
+          if (m) used.add(`${day}|${slot}|${m[1].trim()}`);
+        });
+      });
+
+      const free = {};
+      DAYS.forEach(day => {
+        SLOTS.forEach(slot => {
+          if (slot === LUNCH_SLOT) return;
+          const key = `${day}|${slot}`;
+          const occupied = [...used].filter(u => u.startsWith(key + "|")).map(u => u.split("|")[2]);
+          const available = allRooms.filter(r => !occupied.includes(r));
+          free[key] = available.length ? available.join(", ") : "None";
+        });
+      });
+      displayFreeRooms(free);
+    }
+
+    function displayFreeRooms(freeRooms) {
+      const div = document.getElementById("freeRoomsOutput");
+      let html = "<h4>Free Rooms (Live)</h4>";
+      const grouped = {};
+      Object.entries(freeRooms).forEach(([key, rooms]) => {
+        const [day, slot] = key.split("|");
+        if (!grouped[day]) grouped[day] = [];
+        grouped[day].push({ slot, rooms });
+      });
+
+      Object.keys(grouped).sort().forEach(day => {
+        html += `<details open><summary><strong>${day}</strong></summary><table style="width:100%;margin-top:5px;"><tbody>`;
+        grouped[day].forEach(r => {
+          const display = r.rooms === "None" ? "<em>None</em>" : r.rooms.split(", ").map(room => `<span class="room-chip">${room}</span>`).join("");
+          html += `<tr><td style="font-weight:bold;width:30%;">${r.slot}</td><td>${display}</td></tr>`;
+        });
+        html += `</tbody></table></details>`;
+      });
+      div.innerHTML = html;
+    }
+
+    function saveTimetable(csv, name = null) {
+      const saved = JSON.parse(localStorage.getItem("savedTimetables") || "[]");
+      const finalName = name || prompt("Name this timetable:", `Schedule ${saved.length + 1}`);
+      if (!finalName) return;
+      saved.push({ name: finalName, csvText: csv, date: new Date().toISOString() });
+      localStorage.setItem("savedTimetables", JSON.stringify(saved));
+      loadSavedTimetables();
+    }
+
+    function loadSavedTimetables() {
+      const saved = JSON.parse(localStorage.getItem("savedTimetables") || "[]");
+      const list = document.getElementById("savedList");
+      list.innerHTML = saved.length === 0 ? "<p>No saved timetables yet.</p>" : "";
+      saved.forEach((t, i) => {
+        const { tableHtml } = csvToTable(t.csvText);
+        const div = document.createElement("div");
+        div.className = "saved-item";
+        div.innerHTML = `
+          <strong>${t.name}</strong> <small>(${new Date(t.date).toLocaleString()})</small>
+          <button class="action-btn delete" onclick="deleteSaved(${i})">Delete</button>
+          ${tableHtml}
+        `;
+        list.appendChild(div);
+      });
+    }
+
+    function deleteSaved(i) {
+      if (confirm("Delete this saved timetable?")) {
+        const saved = JSON.parse(localStorage.getItem("savedTimetables") || "[]");
+        saved.splice(i, 1);
+        localStorage.setItem("savedTimetables", JSON.stringify(saved));
+        loadSavedTimetables();
+      }
+    }
+
+    function updateFreeRoomsFromConstraints() {
+      if (currentCsvLines) updateFreeRoomsFromCsv(currentCsvLines.join("\n"));
+    }
+
+    window.onload = () => {
+      loadSavedTimetables();
+      updateFreeRoomsFromConstraints();
+    };
+
+    // VOICE INPUT - FINAL BULLETPROOF VERSION
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const recognition = SpeechRecognition ? new SpeechRecognition() : null;
+    if (recognition) {
+      recognition.continuous = false;
+      recognition.lang = 'en-US';
+      recognition.interimResults = false;
+    }
+
+    function startVoiceInput(id) {
+      if (!recognition) return alert("Voice not supported. Use Chrome or Edge.");
+
+      const input = document.getElementById(id);
+      const btn = input.parentElement.querySelector('.voice-btn');
+      btn.classList.add('listening');
+      btn.textContent = 'Listening...';
+
+      recognition.onresult = (e) => {
+        let spoken = e.results[0][0].transcript.trim().toLowerCase();
+
+        if (id === 'roomInput') {
+          const numWords = { "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "hundred": "00" };
+          spoken = spoken.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|hundred)\b/g, m => numWords[m]);
+
+          const digits = spoken.match(/\d+/g) || [];
+          const rooms = [];
+          for (let num of digits) {
+            if (num.length > 4) {
+              const parts = num.match(/.{1,3}(?=(...)+$)/g) || [num];
+              rooms.push(...parts.map(r => r.padStart(3, '0')));
+            } else {
+              rooms.push(num);
+            }
+          }
+          input.value = rooms.filter(r => r.length >= 2).join(', ');
+        }
+        else if (id === 'prefSlots') {
+          let text = spoken
+            .replace(/\bmonday\b/gi, 'Monday').replace(/\btuesday\b/gi, 'Tuesday')
+            .replace(/\bwednesday\b/gi, 'Wednesday').replace(/\bthursday\b/gi, 'Thursday')
+            .replace(/\bfriday\b/gi, 'Friday')
+            .replace(/\bto\b/gi, '-').replace(/(\d+)\s*-?\s*(\d+)/g, '($1-$2)')
+            .replace(/[,;and&+]+/g, ', ');
+          input.value = text;
+        }
+        else {
+          input.value = spoken.replace(/\b\w/g, l => l.toUpperCase());
+        }
+      };
+
+      recognition.onerror = recognition.onend = () => {
+        btn.classList.remove('listening');
+        btn.textContent = 'Mic';
+      };
+
+      recognition.start();
+    }
+  </script>
+</body>
+</html>
